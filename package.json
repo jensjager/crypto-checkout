@@ -1,0 +1,26 @@
+{
+  "name": "demo-blockchain-checkout",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Single-merchant DEMO checkout for a local blockchain course project",
+  "engines": { "node": ">=24.12.0 <25" },
+  "scripts": {
+    "compile": "hardhat build",
+    "chain": "hardhat node --hostname 127.0.0.1 --port 8545",
+    "deploy": "node scripts/deploy.mjs",
+    "test": "npm run compile && node scripts/run-tests.mjs",
+    "dev": "vite --config web/vite.config.js --host 127.0.0.1 --port 5173 --strictPort",
+    "build": "vite build --config web/vite.config.js"
+  },
+  "dependencies": {
+    "@openzeppelin/contracts": "5.4.0",
+    "ethers": "6.17.0",
+    "vue": "3.5.45"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "6.0.11",
+    "hardhat": "3.22.0",
+    "vite": "8.3.8"
+  }
+}

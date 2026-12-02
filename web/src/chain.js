@@ -1,0 +1,119 @@
+import { Contract, Interface, JsonRpcProvider, MaxUint256, formatUnits, getAddress, id, parseUnits } from "ethers";
+
+export const CHAIN_ID = 31337;
+export const RPC_URL = "http://127.0.0.1:8545";
+export const ORDER_STATUS = {
+  NONE: 0,
+  OPEN: 1,
+  PAID: 2,
+  REFUNDED: 3,
+};
+
+const processABI = [
+  "function merchant() view returns (address)",
+  "function token() view returns (address)",
+  "function createRequest(bytes32 id,uint256 amount)",
+  "function pay(bytes32 id)",
+  "function refund(bytes32 id)",
+  "function getRequest(bytes32 id) view returns (uint256 amount,address payer,uint8 status)",
+  "event RequestCreated(bytes32 indexed id,uint256 amount)",
+  "event PaymentRecorded(bytes32 indexed id,address indexed payer,uint256 amount)",
+  "event RefundRecorded(bytes32 indexed id,address indexed payer,uint256 amount)",
+];
+const tokenABI = [
+  "function decimals() view returns (uint8)",
+  "function balanceOf(address owner) view returns (uint256)",
+  "function allowance(address owner,address spender) view returns (uint256)",
+  "function approve(address spender,uint256 amount) returns (bool)",
+  "event Approval(address indexed owner,address indexed spender,uint256 value)",
+];
+const processEvents = new Interface(processABI);
+const tokenEvents = new Interface(tokenABI);
+export const same = (a, b) => typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
+
+// Order labels stay in the browser. The contracts only receive the hash.
+export function orderId(label) {
+  const text = label.trim();
+  if (!text) throw new Error("Enter an order reference.");
+  return id(text);
+}
+
+export function readAmount(input, decimals) {
+  const text = input.trim();
+  if (!/^\d+(\.\d+)?$/.test(text)) throw new Error("Enter a positive DEMO amount, for example 1.5.");
+  if ((text.split(".")[1]?.length || 0) > decimals) throw new Error(`Use at most ${decimals} decimal places.`);
+  const value = parseUnits(text, decimals);
+  if (value <= 0n || value > MaxUint256) throw new Error("Enter a positive amount within the token range.");
+  return value;
+}
+
+export const readable = (value, decimals) => formatUnits(value, decimals).replace(/\.0$/, "");
+
+export async function openDeployment() {
+  const response = await fetch("/deployment.json", { cache: "no-store" });
+  if (!response.ok || !response.headers.get("content-type")?.includes("json"))
+    throw new Error("No local deployment found. Start the local node and run the deployment script, then retry.");
+  const cfg = await response.json();
+  if (Number(cfg.chainId) !== CHAIN_ID || !Number.isSafeInteger(cfg.deploymentBlock) || cfg.deploymentBlock < 0)
+    throw new Error("The deployment file does not describe the expected local chain.");
+  const processorAddress = getAddress(cfg.processorAddress);
+  const tokenAddress = getAddress(cfg.tokenAddress);
+  const merchantAddress = getAddress(cfg.merchantAddress);
+  const rpc = new JsonRpcProvider(RPC_URL, CHAIN_ID, { cacheTimeout: -1, batchMaxCount: 1 });
+  try {
+    const processor = new Contract(processorAddress, processABI, rpc);
+    const token = new Contract(tokenAddress, tokenABI, rpc);
+    const [network, block, merchant, acceptedToken, decimals] = await Promise.all([
+      rpc.getNetwork(), rpc.getBlock(cfg.deploymentBlock), processor.merchant(), processor.token(), token.decimals(),
+    ]);
+    if (Number(network.chainId) !== CHAIN_ID || !block?.hash || !same(merchant, merchantAddress) || !same(acceptedToken, tokenAddress))
+      throw new Error("The deployment file does not match the local contracts. Redeploy and refresh.");
+    if (cfg.instanceId && (await rpc.send("hardhat_metadata", [])).instanceId !== cfg.instanceId)
+      throw new Error("The local node has restarted. Redeploy before using the checkout.");
+    return { rpc, processor, token, merchantAddress, processorAddress, tokenAddress, deploymentBlock: cfg.deploymentBlock,
+      deploymentHash: block.hash, instanceId: cfg.instanceId, decimals: Number(decimals),
+      key: "demo.checkout/" + processorAddress + "/" + (cfg.deploymentId || block.hash) };
+  } catch (error) { rpc.destroy(); throw error; }
+}
+
+// A valid receipt belongs to this deployment, this action, and this order or allowance.
+// Incomplete action metadata never verifies a receipt.
+export function matchingReceipt(d, action, receipt) {
+  if (!d || !action || !receipt || !action.kind || !action.hash || !action.owner || !action.amount) {
+    return false;
+  }
+
+  let amount;
+  try {
+    amount = BigInt(action.amount);
+  } catch {
+    return false;
+  }
+  if (amount <= 0n) return false;
+
+  const isApproval = action.kind === "approve";
+  if (!isApproval && !action.id) return false;
+  if (action.kind === "refund" && (!action.payer || !same(action.owner, d.merchantAddress))) {
+    return false;
+  }
+
+  const destination = isApproval ? d.tokenAddress : d.processorAddress;
+  if (receipt.status !== 1 || !same(receipt.hash, action.hash) ||
+      !same(receipt.from, action.owner) || !same(receipt.to, destination)) return false;
+
+  const iface = isApproval ? tokenEvents : processEvents;
+  return receipt.logs.some(log => {
+    if (!same(log.address, destination)) return false;
+    let event;
+    try { event = iface.parseLog(log); } catch { return false; }
+    if (!event) return false;
+    const args = event.args;
+    if (isApproval) return event.name === "Approval" && same(args.owner, action.owner) &&
+      same(args.spender, d.processorAddress) && args.value === amount;
+    if (action.kind === "create") return event.name === "RequestCreated" && args.id === action.id && args.amount === amount;
+    if (action.kind === "pay") return event.name === "PaymentRecorded" && args.id === action.id &&
+      same(args.payer, action.owner) && args.amount === amount;
+    return action.kind === "refund" && event.name === "RefundRecorded" && args.id === action.id &&
+      same(args.payer, action.payer) && args.amount === amount;
+  });
+}
