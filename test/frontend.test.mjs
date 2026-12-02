@@ -1,6 +1,6 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readArtifact } from '../scripts/read-artifact.mjs'
 import { ContractFactory, JsonRpcProvider, id, parseUnits } from 'ethers'
 import { effectScope, ref, shallowRef } from 'vue'
 import { CHAIN_ID, ORDER_STATUS } from '../web/src/chain.js'
@@ -62,11 +62,6 @@ function installBrowserShims() {
   }
 }
 
-async function artifact(name) {
-  const path = new URL(`../artifacts/contracts/${name}.sol/${name}.json`, import.meta.url)
-  return JSON.parse(await readFile(path, 'utf8'))
-}
-
 async function setupDeployment() {
   const tf = new ContractFactory(tokenArtifact.abi, tokenArtifact.bytecode, merchant)
   const token = await tf.deploy(customer.address, units('20'))
@@ -93,8 +88,8 @@ async function setupDeployment() {
 
 before(async () => {
   ;[merchant, customer, otherCustomer] = await Promise.all([0, 1, 2].map(i => provider.getSigner(i)))
-  tokenArtifact = await artifact('DemoToken')
-  paymentArtifact = await artifact('PaymentProcessor')
+  tokenArtifact = await readArtifact('DemoToken')
+  paymentArtifact = await readArtifact('PaymentProcessor')
 })
 
 after(() => provider.destroy())

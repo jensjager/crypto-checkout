@@ -31,6 +31,10 @@ const processEvents = new Interface(processABI);
 const tokenEvents = new Interface(tokenABI);
 export const same = (a, b) => typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
 
+export function isWalletRejection(error) {
+  return error.code === 4001 || error.code === "ACTION_REJECTED" || error.info?.error?.code === 4001;
+}
+
 // The browser hashes the reference before sending it to the processor.
 export function orderId(label) {
   const text = label.trim();
@@ -96,33 +100,40 @@ export async function openDeployment() {
       throw new Error("The deployment file does not match the local contracts. Redeploy and refresh.");
     if (cfg.instanceId && (await rpc.send("hardhat_metadata", [])).instanceId !== cfg.instanceId)
       throw new Error("The local node has restarted. Redeploy before using the checkout.");
-    return { rpc, processor, token, merchantAddress, processorAddress, tokenAddress, deploymentBlock: cfg.deploymentBlock,
-      deploymentHash: block.hash, instanceId: cfg.instanceId, decimals: Number(decimals),
-      key: "demo.checkout/" + processorAddress + "/" + (cfg.deploymentId || block.hash) };
-  } catch (error) { rpc.destroy(); throw error; }
+    return {
+      rpc, processor, token, merchantAddress, processorAddress, tokenAddress,
+      deploymentBlock: cfg.deploymentBlock,
+      deploymentHash: block.hash,
+      instanceId: cfg.instanceId,
+      decimals: Number(decimals),
+      key: "demo.checkout/" + processorAddress + "/" + (cfg.deploymentId || block.hash),
+    };
+  } catch (error) {
+    rpc.destroy();
+    throw error;
+  }
+}
+
+export function isCompleteSubmission(tx) {
+  if (!tx || !tx.kind || !tx.hash || !tx.owner || !tx.amount) return false;
+  if (!["create", "approve", "pay", "refund"].includes(tx.kind)) return false;
+  if (tx.kind !== "approve" && !tx.id) return false;
+  if (tx.kind === "refund" && !tx.payer) return false;
+  try {
+    return BigInt(tx.amount) > 0n;
+  } catch {
+    return false;
+  }
 }
 
 // A valid receipt belongs to this deployment, this action, and this order or allowance.
 // Incomplete action metadata never verifies a receipt.
 export function matchingReceipt(d, action, receipt) {
-  if (!d || !action || !receipt || !action.kind || !action.hash || !action.owner || !action.amount) {
-    return false;
-  }
+  if (!d || !receipt || !isCompleteSubmission(action)) return false;
+  if (action.kind === "refund" && !same(action.owner, d.merchantAddress)) return false;
 
-  let amount;
-  try {
-    amount = BigInt(action.amount);
-  } catch {
-    return false;
-  }
-  if (amount <= 0n) return false;
-
+  const amount = BigInt(action.amount);
   const isApproval = action.kind === "approve";
-  if (!isApproval && !action.id) return false;
-  if (action.kind === "refund" && (!action.payer || !same(action.owner, d.merchantAddress))) {
-    return false;
-  }
-
   const destination = isApproval ? d.tokenAddress : d.processorAddress;
   if (receipt.status !== 1 || !same(receipt.hash, action.hash) ||
       !same(receipt.from, action.owner) || !same(receipt.to, destination)) return false;
@@ -131,15 +142,29 @@ export function matchingReceipt(d, action, receipt) {
   return receipt.logs.some(log => {
     if (!same(log.address, destination)) return false;
     let event;
-    try { event = iface.parseLog(log); } catch { return false; }
+    try {
+      event = iface.parseLog(log);
+    } catch {
+      return false;
+    }
     if (!event) return false;
+
     const args = event.args;
-    if (isApproval) return event.name === "Approval" && same(args.owner, action.owner) &&
-      same(args.spender, d.processorAddress) && args.value === amount;
-    if (action.kind === "create") return event.name === "RequestCreated" && args.id === action.id && args.amount === amount;
-    if (action.kind === "pay") return event.name === "PaymentRecorded" && args.id === action.id &&
-      same(args.payer, action.owner) && args.amount === amount;
-    return action.kind === "refund" && event.name === "RefundRecorded" && args.id === action.id &&
-      same(args.payer, action.payer) && args.amount === amount;
+    if (isApproval) {
+      return event.name === "Approval" && same(args.owner, action.owner) &&
+        same(args.spender, d.processorAddress) && args.value === amount;
+    }
+
+    if (args.id !== action.id || args.amount !== amount) return false;
+    switch (action.kind) {
+      case "create":
+        return event.name === "RequestCreated";
+      case "pay":
+        return event.name === "PaymentRecorded" && same(args.payer, action.owner);
+      case "refund":
+        return event.name === "RefundRecorded" && same(args.payer, action.payer);
+      default:
+        return false;
+    }
   });
 }

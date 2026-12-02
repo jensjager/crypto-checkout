@@ -1,6 +1,7 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readArtifact } from '../scripts/read-artifact.mjs'
+import { writeFile } from 'node:fs/promises'
 import { ContractFactory, JsonRpcProvider, ZeroAddress, id, parseUnits, toQuantity } from 'ethers'
 import { matchingReceipt } from '../web/src/chain.js'
 
@@ -13,11 +14,6 @@ const NONE = 0n, OPEN = 1n, PAID = 2n, REFUNDED = 3n
 const merchantIndex = 0, customerIndex = 1, otherCustomerIndex = 2
 let merchant, customer, otherCustomer, tokenArtifact, paymentArtifact
 
-async function artifact(name) {
-  const path = new URL(`../artifacts/contracts/${name}.sol/${name}.json`, import.meta.url)
-  return JSON.parse(await readFile(path, 'utf8'))
-}
-
 before(async () => {
   assert.equal((await provider.getNetwork()).chainId, 31337n, 'Expected the course development chain')
   const signers = await Promise.all(
@@ -26,8 +22,8 @@ before(async () => {
   merchant = signers[0]
   customer = signers[1]
   otherCustomer = signers[2]
-  tokenArtifact = await artifact('DemoToken')
-  paymentArtifact = await artifact('PaymentProcessor')
+  tokenArtifact = await readArtifact('DemoToken')
+  paymentArtifact = await readArtifact('PaymentProcessor')
 })
 after(() => provider.destroy())
 

@@ -1,46 +1,89 @@
-// Tests use their own short-lived Hardhat node, separate from the browser demo.
+// Each test run gets a private Hardhat node, separate from the checkout demo.
 import { spawn } from "node:child_process";
-import { readFile, mkdir } from "node:fs/promises";
+import { once } from "node:events";
+import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { resolve, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+
 const root = fileURLToPath(new URL("../", import.meta.url));
-const file = resolve(root, "node_modules/hardhat/package.json");
-const pkg = JSON.parse(await readFile(file, "utf8"));
-const bin = resolve(dirname(file), typeof pkg.bin === "string" ? pkg.bin : pkg.bin.hardhat);
-const port = await new Promise((ok, fail) => {
+const hardhatPackage = resolve(root, "node_modules/hardhat/package.json");
+const { bin } = JSON.parse(await readFile(hardhatPackage, "utf8"));
+const hardhatCli = resolve(dirname(hardhatPackage), typeof bin === "string" ? bin : bin.hardhat);
+const host = "127.0.0.1";
+
+async function findFreePort() {
   const server = createServer();
-  server.once("error",fail).listen(0,"127.0.0.1",() => {
-    const {port} = server.address(); server.close(err => err ? fail(err) : ok(port));
+  server.listen(0, host);
+  await once(server, "listening");
+  const { port } = server.address();
+  await new Promise((resolve, reject) => {
+    server.close(error => error ? reject(error) : resolve());
   });
+  return port;
+}
+
+const port = await findFreePort();
+const rpcUrl = `http://${host}:${port}`;
+// Hardhat's startup banner contains its development account keys.
+const nodeProcess = spawn(process.execPath, [hardhatCli, "node", "--hostname", host, "--port", String(port)], {
+  cwd: root,
+  stdio: "ignore",
 });
-const rpc = "http://127.0.0.1:" + port;
-// Never forward the development node's startup banner (it contains test account keys).
-const child = spawn(process.execPath,[bin,"node","--hostname","127.0.0.1","--port",String(port)],{cwd:root,stdio:["ignore","ignore","pipe"]});
-let bootError, exit, runner;
-child.on("error",e=>{bootError=e;});
-child.on("exit",(code,signal)=>{exit = String(code ?? signal);});
-child.stderr.resume();
-function stop() { runner?.kill(); if (child.exitCode === null && child.signalCode === null) child.kill(); }
-process.once("exit",stop);
-for (const [signal, code] of [["SIGINT",130],["SIGTERM",143]]) process.once(signal,()=>{stop();process.exit(code);});
-try {
-  let ready = false;
-  for(let i=0;i<100;i++) {
-    if(bootError || exit !== undefined) throw Error(bootError?.message || "The test node exited. Run npm run chain to see Hardhat's diagnostic.");
+let startupError;
+let testProcess;
+nodeProcess.once("error", error => { startupError = error; });
+
+async function waitForNode() {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (startupError) throw startupError;
+    if (nodeProcess.exitCode !== null || nodeProcess.signalCode !== null) {
+      throw new Error("The test node exited. Run npm run chain to see Hardhat's diagnostic.");
+    }
     try {
-      const resp = await fetch(rpc, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"hardhat_metadata",params:[]}),signal:AbortSignal.timeout(600)});
-      if ((await resp.json()).result?.instanceId) { ready=true; break; }
-    } catch { /* startup may take a few seconds */ }
+      const response = await fetch(rpcUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "hardhat_metadata", params: [] }),
+        signal: AbortSignal.timeout(600),
+      });
+      if ((await response.json()).result?.instanceId) return;
+    } catch {
+      // The port can open before the node accepts RPC calls.
+    }
     await delay(200);
   }
-  if(!ready) throw Error("The local test node did not become ready.");
-  const evidence = resolve(root,"evidence");
-  await mkdir(evidence,{recursive:true});
-  runner=spawn(process.execPath,["--test","--test-concurrency=1","test/payment.test.mjs","test/frontend.test.mjs","test/payment-link.test.mjs"],{
-    cwd:root,stdio:"inherit",
-    env:{...process.env,CHECKOUT_RPC_URL:rpc,CHECKOUT_GAS_REPORT:resolve(evidence,"contract-gas.json")}
+  throw new Error("The local test node did not become ready.");
+}
+
+function stop() {
+  testProcess?.kill();
+  nodeProcess.kill();
+}
+
+process.once("exit", stop);
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+  process.once(signal, () => process.exit(code));
+}
+
+try {
+  await waitForNode();
+  const evidence = resolve(root, "evidence");
+  await mkdir(evidence, { recursive: true });
+  const tests = ["test/payment.test.mjs", "test/frontend.test.mjs", "test/payment-link.test.mjs"];
+  testProcess = spawn(process.execPath, ["--test", "--test-concurrency=1", ...tests], {
+    cwd: root,
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      CHECKOUT_RPC_URL: rpcUrl,
+      CHECKOUT_GAS_REPORT: resolve(evidence, "contract-gas.json"),
+    },
   });
-  process.exitCode = await new Promise((ok,fail)=>{runner.once("error",fail);runner.once("exit",code=>ok(code??1));});
-} finally { stop(); }
+  const [exitCode] = await once(testProcess, "exit");
+  process.exitCode = exitCode ?? 1;
+} finally {
+  process.removeListener("exit", stop);
+  stop();
+}

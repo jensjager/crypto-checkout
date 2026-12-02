@@ -1,9 +1,6 @@
 import { shallowRef, ref, computed } from "vue";
 import { openDeployment, readable, same } from "../chain.js";
 
-/**
- * Loads and provides access to deployed contract instances and merchant metadata.
- */
 export function useDeployment() {
   const deployment = shallowRef(null);
   const isLoading = ref(false);

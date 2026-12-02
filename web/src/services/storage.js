@@ -1,7 +1,3 @@
-/**
- * Safe localStorage wrapper with namespace scoping for deployment keys.
- */
-
 export function createStorage(deploymentKey) {
   const prefix = deploymentKey ? `${deploymentKey}/` : "";
 
@@ -22,17 +18,9 @@ export function createStorage(deploymentKey) {
         localStorage.setItem(`${prefix}${key}`, JSON.stringify(value));
       }
     } catch {
-      // Storage unavailable or quota exceeded; gracefully ignore
+      // The checkout can continue without browser storage.
     }
   }
 
-  function remove(key) {
-    try {
-      localStorage.removeItem(`${prefix}${key}`);
-    } catch {
-      // Ignore
-    }
-  }
-
-  return { get, set, remove };
+  return { get, set };
 }

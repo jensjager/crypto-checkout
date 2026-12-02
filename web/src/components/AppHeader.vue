@@ -6,5 +6,3 @@
 		<span>Local test network</span>
 	</header>
 </template>
-
-<script setup></script>
