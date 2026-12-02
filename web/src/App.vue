@@ -120,66 +120,18 @@ async function handleCreateOrder({ label, amount }) {
   }
 }
 
-function selectedOrderWithLabel() {
-  return {
-    ...orderManager.order.value,
-    label: orderManager.selected.value?.label,
-  };
-}
-
-async function handleApprove() {
-  if (!orderManager.order.value) return;
+async function runOrderAction(action, fallbackMessage) {
+  const order = orderManager.order.value;
+  if (!order) return;
   actionError.value = "";
   try {
-    await payments.approveSpending(
-      selectedOrderWithLabel(),
+    await action(
+      { ...order, label: orderManager.selected.value?.label },
       orderManager.balance.value,
       orderManager.allowance.value
     );
-  } catch (err) {
-    actionError.value = err.message || "Could not approve spending.";
-  }
-}
-
-async function handlePay() {
-  if (!orderManager.order.value) return;
-  actionError.value = "";
-  try {
-    await payments.payOrder(
-      selectedOrderWithLabel(),
-      orderManager.balance.value,
-      orderManager.allowance.value
-    );
-  } catch (err) {
-    actionError.value = err.message || "Could not pay order.";
-  }
-}
-
-async function handleApproveRefund() {
-  if (!orderManager.order.value) return;
-  actionError.value = "";
-  try {
-    await payments.approveRefundSpending(
-      selectedOrderWithLabel(),
-      orderManager.balance.value,
-      orderManager.allowance.value
-    );
-  } catch (err) {
-    actionError.value = err.message || "Could not approve refund spending.";
-  }
-}
-
-async function handleRefund() {
-  if (!orderManager.order.value) return;
-  actionError.value = "";
-  try {
-    await payments.refundOrder(
-      selectedOrderWithLabel(),
-      orderManager.balance.value,
-      orderManager.allowance.value
-    );
-  } catch (err) {
-    actionError.value = err.message || "Could not refund order.";
+  } catch (error) {
+    actionError.value = error.message || fallbackMessage;
   }
 }
 </script>
@@ -244,10 +196,10 @@ async function handleRefund() {
           :requires-approval="orderManager.requiresApproval.value"
           :format-amount="deploymentService.formatAmount"
           @lookup="handleOrderLookup"
-          @approve="handleApprove"
-          @pay="handlePay"
-          @approve-refund="handleApproveRefund"
-          @refund="handleRefund"
+          @approve="runOrderAction(payments.approveSpending, 'Could not approve spending.')"
+          @pay="runOrderAction(payments.payOrder, 'Could not pay order.')"
+          @approve-refund="runOrderAction(payments.approveRefundSpending, 'Could not approve refund spending.')"
+          @refund="runOrderAction(payments.refundOrder, 'Could not refund order.')"
           @clear-error="actionError = ''"
         />
 

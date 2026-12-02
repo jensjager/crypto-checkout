@@ -30,7 +30,7 @@
         </span>
       </div>
 
-      <p v-if="order.status === 0">
+      <p v-if="order.status === ORDER_STATUS.NONE">
         No request with this reference exists on this deployment.
       </p>
 
@@ -41,15 +41,15 @@
           <dt>Recipient</dt>
           <dd class="mono">{{ deployment?.merchantAddress }}</dd>
 
-          <template v-if="order.status === 2 || order.status === 3">
-            <dt>{{ order.status === 3 ? "Original payer" : "Paid by" }}</dt>
+          <template v-if="order.status === ORDER_STATUS.PAID || order.status === ORDER_STATUS.REFUNDED">
+            <dt>{{ order.status === ORDER_STATUS.REFUNDED ? "Original payer" : "Paid by" }}</dt>
             <dd class="mono">{{ order.payer }}</dd>
 
             <dt v-if="order.paymentHash">Payment transaction</dt>
             <dd v-if="order.paymentHash" class="mono">{{ order.paymentHash }}</dd>
           </template>
 
-          <template v-if="order.status === 3 && order.refundHash">
+          <template v-if="order.status === ORDER_STATUS.REFUNDED && order.refundHash">
             <dt>Refund transaction</dt>
             <dd class="mono">{{ order.refundHash }}</dd>
           </template>
@@ -64,7 +64,7 @@
 
         <p v-if="actionError" class="error" role="status">{{ actionError }}</p>
 
-        <div v-if="order.status === 1 && !isMerchant">
+        <div v-if="order.status === ORDER_STATUS.OPEN && !isMerchant">
           <p v-if="!isSelectionCurrent" class="error">
             Look up the edited reference before confirming an action.
           </p>
@@ -98,7 +98,7 @@
           </div>
         </div>
 
-        <div v-if="order.status === 2 && isMerchant" class="refund-box">
+        <div v-if="order.status === ORDER_STATUS.PAID && isMerchant" class="refund-box">
           <p v-if="!isSelectionCurrent" class="error">
             Look up the edited reference before confirming an action.
           </p>
@@ -148,6 +148,7 @@
 
 <script setup>
 import { ref, computed, watch } from "vue";
+import { ORDER_STATUS } from "../chain.js";
 import PaymentLink from "./PaymentLink.vue";
 
 const props = defineProps({
@@ -160,8 +161,8 @@ const props = defineProps({
   isLocal: { type: Boolean, default: false },
   isMerchant: { type: Boolean, default: false },
   canWrite: { type: Boolean, default: false },
-  balance: { type: Object, default: null },
-  allowance: { type: Object, default: null },
+  balance: { type: BigInt, default: null },
+  allowance: { type: BigInt, default: null },
   hasSufficientBalance: { type: Boolean, default: false },
   requiresApproval: { type: Boolean, default: false },
   formatAmount: { type: Function, required: true },

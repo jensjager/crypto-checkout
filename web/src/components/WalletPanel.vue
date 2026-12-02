@@ -33,7 +33,7 @@
 defineProps({
   account: { type: String, default: "" },
   chainId: { type: Number, default: null },
-  balance: { type: Object, default: null },
+  balance: { type: BigInt, default: null },
   isLocal: { type: Boolean, default: false },
   isMerchant: { type: Boolean, default: false },
   walletError: { type: String, default: "" },

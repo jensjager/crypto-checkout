@@ -1,9 +1,6 @@
 import { ref, computed } from "vue";
 import { ORDER_STATUS, orderId } from "../chain.js";
 
-/**
- * Manages order lookup, status verification, and token balances for the active account.
- */
 export function useOrder(deploymentRef, accountRef, isLocalChainRef) {
   const selected = ref(null);
   const order = ref(null);
@@ -15,7 +12,6 @@ export function useOrder(deploymentRef, accountRef, isLocalChainRef) {
 
   const isCurrentOrderOpen = computed(() => order.value?.status === ORDER_STATUS.OPEN);
   const isCurrentOrderPaid = computed(() => order.value?.status === ORDER_STATUS.PAID);
-  const isCurrentOrderRefunded = computed(() => order.value?.status === ORDER_STATUS.REFUNDED);
 
   const hasSufficientBalance = computed(() =>
     Boolean(
@@ -119,27 +115,15 @@ export function useOrder(deploymentRef, accountRef, isLocalChainRef) {
     }
   }
 
-  function reset() {
-    selected.value = null;
-    order.value = null;
-    balance.value = null;
-    allowance.value = null;
-    lookupError.value = "";
-  }
-
   return {
     selected,
     order,
     balance,
     allowance,
     lookupError,
-    isCurrentOrderOpen,
-    isCurrentOrderPaid,
-    isCurrentOrderRefunded,
     hasSufficientBalance,
     requiresApproval,
     lookup,
     refresh,
-    reset,
   };
 }

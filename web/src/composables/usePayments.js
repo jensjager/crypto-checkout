@@ -1,6 +1,7 @@
 import { ref, computed, nextTick, watch, onMounted, onUnmounted, getCurrentInstance } from "vue";
-import { BrowserProvider, Interface } from "ethers";
-import { CHAIN_ID, ORDER_STATUS, matchingReceipt, orderId, readAmount, same } from "../chain.js";
+import { BrowserProvider } from "ethers";
+import { CHAIN_ID, ORDER_STATUS, isCompleteSubmission, isWalletRejection, orderId, readAmount, same } from "../chain.js";
+import { verifySubmission } from "../services/verifySubmission.js";
 import { createStorage } from "../services/storage.js";
 
 export const ACTION_LABELS = {
@@ -10,88 +11,12 @@ export const ACTION_LABELS = {
   refund: "Refund order",
 };
 
-const processorLogInterface = new Interface([
-  "event RequestCreated(bytes32 indexed id,uint256 amount)",
-  "event PaymentRecorded(bytes32 indexed id,address indexed payer,uint256 amount)",
-  "event RefundRecorded(bytes32 indexed id,address indexed payer,uint256 amount)",
-]);
-
-function isCompleteSubmission(tx) {
-  if (!tx || !tx.kind || !tx.hash || !tx.owner || !tx.amount) return false;
-  if (!["create", "approve", "pay", "refund"].includes(tx.kind)) return false;
-  if (tx.kind !== "approve" && !tx.id) return false;
-  if (tx.kind === "refund" && !tx.payer) return false;
-  try {
-    return BigInt(tx.amount) > 0n;
-  } catch {
-    return false;
-  }
-}
-
-async function tryEstablishFromChain(deployment, tx, receipt) {
-  if (receipt.status !== 1 || !tx?.kind || tx.kind === "approve") return false;
-  if (!same(receipt.to, deployment.processorAddress)) return false;
-
-  let txId = tx.id;
-  if (!txId && tx.label) {
-    try {
-      txId = orderId(tx.label);
-    } catch {
-      return false;
-    }
-  }
-  if (!txId) return false;
-
-  const onChainOrder = await deployment.processor.getRequest(txId);
-  const status = Number(onChainOrder.status);
-
-  return receipt.logs.some((log) => {
-    if (!same(log.address, deployment.processorAddress)) return false;
-    let event;
-    try {
-      event = processorLogInterface.parseLog(log);
-    } catch {
-      return false;
-    }
-    if (!event || event.args.id !== txId) return false;
-
-    if (tx.kind === "create") {
-      return (
-        event.name === "RequestCreated" &&
-        status >= ORDER_STATUS.OPEN &&
-        same(receipt.from, deployment.merchantAddress)
-      );
-    }
-    if (tx.kind === "pay") {
-      return (
-        event.name === "PaymentRecorded" &&
-        status >= ORDER_STATUS.PAID &&
-        same(receipt.from, event.args.payer) &&
-        same(onChainOrder.payer, event.args.payer)
-      );
-    }
-    if (tx.kind === "refund") {
-      return (
-        event.name === "RefundRecorded" &&
-        status === ORDER_STATUS.REFUNDED &&
-        same(receipt.from, deployment.merchantAddress) &&
-        same(onChainOrder.payer, event.args.payer)
-      );
-    }
-    return false;
-  });
-}
-
-/**
- * Manages transaction execution (create, approve, pay, refund), receipt verification, and local observations.
- */
 export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = {}) {
   const isSigning = ref(false);
   const pendingTx = ref(null);
   const feedbackMessage = ref("");
   const feedbackType = ref("neutral");
   const feedbackAccount = ref("");
-  const feedbackLabel = ref("");
 
   const paymentHistory = ref([]);
   const historyError = ref("");
@@ -114,9 +39,7 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
     )
   );
 
-  function setFeedback(text, type = "neutral", meta = {}) {
-    const targetAccount = meta.account ?? accountRef.value ?? "";
-    const targetLabel = meta.label ?? "";
+  function setFeedback(text, type = "neutral", targetAccount = accountRef.value || "") {
     const key = targetAccount.toLowerCase();
 
     if (text) {
@@ -124,7 +47,6 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
         message: text,
         type,
         account: targetAccount,
-        label: targetLabel,
       });
     } else {
       feedbackByAccount.delete(key);
@@ -134,15 +56,7 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
       feedbackMessage.value = text;
       feedbackType.value = type;
       feedbackAccount.value = targetAccount;
-      feedbackLabel.value = targetLabel;
     }
-  }
-
-  function parseError(error) {
-    if ([4001, "ACTION_REJECTED"].includes(error.code) || error.info?.error?.code === 4001) {
-      return "Rejected in the wallet. No transaction was submitted.";
-    }
-    return error.reason || error.shortMessage || error.message || "Execution error";
   }
 
   function ensureStorage() {
@@ -168,7 +82,6 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
     feedbackMessage.value = savedFeedback?.message || "";
     feedbackType.value = savedFeedback?.type || "neutral";
     feedbackAccount.value = savedFeedback?.account || "";
-    feedbackLabel.value = savedFeedback?.label || "";
 
     const savedPending = storage && currentAccount ? storage.get(`pending/${key}`, null) : null;
     pendingTx.value = savedPending;
@@ -177,7 +90,7 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
       setFeedback(
         "Saved browser data is incomplete; outcome unverified until established from chain.",
         "neutral",
-        { account: currentAccount, label: savedPending.label || "" }
+        currentAccount
       );
     }
 
@@ -186,13 +99,7 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
     }
   }
 
-  function initStorage() {
-    syncAccountState();
-  }
-
-  watch([deploymentRef, accountRef], () => {
-    syncAccountState();
-  });
+  watch([deploymentRef, accountRef], syncAccountState);
 
   watch(isLocalChainRef, (isLocal) => {
     if (isLocal && pendingTx.value) {
@@ -200,7 +107,7 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
     }
   });
 
-  async function executeTransaction(kind, label, amountStr, buildPopulatedTx, extra = {}) {
+  async function executeTransaction(kind, label, amount, buildTransaction, extra = {}) {
     const deployment = deploymentRef.value;
     const currentAccount = accountRef.value;
 
@@ -226,12 +133,9 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
         throw new Error("Wallet is not pointing to this deployment. Check your RPC endpoint.");
       }
 
-      setFeedback(`Confirm “${ACTION_LABELS[kind]}” in your wallet.`, "neutral", {
-        account: currentAccount,
-        label,
-      });
+      setFeedback(`Confirm “${ACTION_LABELS[kind]}” in your wallet.`, "neutral", currentAccount);
 
-      const populatedTx = await buildPopulatedTx(signer, deployment);
+      const populatedTx = await buildTransaction();
       const txHash = await signer.sendUncheckedTransaction({
         ...populatedTx,
         chainId: CHAIN_ID,
@@ -241,7 +145,7 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
         kind,
         label,
         id: orderId(label),
-        amount: amountStr,
+        amount: amount.toString(),
         owner: currentAccount,
         hash: txHash,
         ...extra,
@@ -254,18 +158,15 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
       if (same(accountRef.value, currentAccount)) {
         trackedLiveHash = txHash;
         pendingTx.value = submission;
-        setFeedback("Submitted to network. Waiting for block confirmation…", "neutral", {
-          account: currentAccount,
-          label,
-        });
+        setFeedback("Submitted to network. Waiting for block confirmation…", "neutral", currentAccount);
         void checkPending();
       }
     } catch (err) {
-      const isRejection = [4001, "ACTION_REJECTED"].includes(err.code) || err.info?.error?.code === 4001;
-      setFeedback(parseError(err), isRejection ? "neutral" : "error", {
-        account: currentAccount,
-        label,
-      });
+      const rejected = isWalletRejection(err);
+      const message = rejected
+        ? "Rejected in the wallet. No transaction was submitted."
+        : err.reason || err.shortMessage || err.message || "Execution error";
+      setFeedback(message, rejected ? "neutral" : "error", currentAccount);
     } finally {
       isSigning.value = false;
     }
@@ -289,9 +190,16 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
 
     const parsedAmount = readAmount(amountString, deployment.decimals);
 
-    await executeTransaction("create", cleanLabel, parsedAmount.toString(), async () => {
-      return deployment.processor.createRequest.populateTransaction(id, parsedAmount);
-    });
+    await executeTransaction("create", cleanLabel, parsedAmount, () =>
+      deployment.processor.createRequest.populateTransaction(id, parsedAmount)
+    );
+  }
+
+  function submitApproval(order) {
+    const deployment = deploymentRef.value;
+    return executeTransaction("approve", order.label, order.amount, () =>
+      deployment.token.approve.populateTransaction(deployment.processorAddress, order.amount)
+    );
   }
 
   async function approveSpending(order, currentBalance, currentAllowance) {
@@ -311,9 +219,7 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
       throw new Error("Allowance already covers this order.");
     }
 
-    await executeTransaction("approve", order.label, order.amount.toString(), async () => {
-      return deployment.token.approve.populateTransaction(deployment.processorAddress, order.amount);
-    });
+    await submitApproval(order);
   }
 
   async function payOrder(order, currentBalance, currentAllowance) {
@@ -333,9 +239,9 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
       throw new Error("Approve spending before paying.");
     }
 
-    await executeTransaction("pay", order.label, order.amount.toString(), async () => {
-      return deployment.processor.pay.populateTransaction(order.id);
-    });
+    await executeTransaction("pay", order.label, order.amount, () =>
+      deployment.processor.pay.populateTransaction(order.id)
+    );
   }
 
   async function approveRefundSpending(order, currentBalance, currentAllowance) {
@@ -355,9 +261,7 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
       throw new Error("Refund allowance already covers this order.");
     }
 
-    await executeTransaction("approve", order.label, order.amount.toString(), async () => {
-      return deployment.token.approve.populateTransaction(deployment.processorAddress, order.amount);
-    });
+    await submitApproval(order);
   }
 
   async function refundOrder(order, currentBalance, currentAllowance) {
@@ -380,8 +284,8 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
     await executeTransaction(
       "refund",
       order.label,
-      order.amount.toString(),
-      async () => deployment.processor.refund.populateTransaction(order.id),
+      order.amount,
+      () => deployment.processor.refund.populateTransaction(order.id),
       { payer: order.payer }
     );
   }
@@ -397,138 +301,80 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
     return "Refund confirmed.";
   }
 
+  function receiptFeedback(outcome, tx, deployment) {
+    switch (outcome) {
+      case "verified": return ["success", successCopy(tx, deployment)];
+      case "recovered": return ["success", successCopy(tx, deployment) + " (Established from chain.)"];
+      case "reverted": return ["error", "Transaction reverted on chain."];
+      case "incomplete": return ["neutral", "Outcome unverified because saved browser data was incomplete. Check the order status on chain."];
+      default: return ["error", "Transaction included, but it does not match this order or action."];
+    }
+  }
+
+  async function measureDisplayedPayment(tx, receiptObservedTime) {
+    if (document.visibilityState !== "visible" || !same(accountRef.value, tx.owner) ||
+        !hooks.isOrderSelected?.(tx.id)) return;
+
+    await nextTick();
+    if (document.visibilityState !== "visible") return;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+    // The user may switch tabs, accounts or orders while the frame is pending.
+    if (document.visibilityState !== "visible" || !same(accountRef.value, tx.owner) ||
+        !hooks.isOrderVisibleAsPaid?.(tx.id)) return;
+    const item = measurements.value.find(record => record.hash === tx.hash);
+    if (item) {
+      item.ms = Math.round(performance.now() - receiptObservedTime);
+      storage?.set("measurements", measurements.value);
+    }
+  }
+
+  async function settlePending(deployment, tx) {
+    const receipt = await deployment.rpc.getTransactionReceipt(tx.hash);
+    if (!receipt || pendingTx.value?.hash !== tx.hash) return;
+
+    const receiptObservedTime = performance.now();
+    const outcome = await verifySubmission(deployment, tx, receipt);
+    if (pendingTx.value?.hash !== tx.hash) return;
+
+    const [type, message] = receiptFeedback(outcome, tx, deployment);
+    const label = tx.label || tx.id || "Transaction";
+    setFeedback(`${label}: ${message}`, type, tx.owner ?? accountRef.value ?? "");
+    pendingTx.value = null;
+    if (tx.owner) storage?.set(`pending/${tx.owner.toLowerCase()}`, null);
+
+    const wasLive = tx.hash === trackedLiveHash;
+    trackedLiveHash = "";
+    if (outcome === "verified") {
+      const record = {
+        action: tx.kind,
+        label: tx.label,
+        hash: tx.hash,
+        gas: receipt.gasUsed.toString(),
+        ms: null,
+      };
+      measurements.value = [record, ...measurements.value].slice(0, 30);
+      storage?.set("measurements", measurements.value);
+    }
+
+    await hooks.refreshOrder?.();
+    if (outcome === "verified" && tx.kind === "pay" && wasLive) {
+      await measureDisplayedPayment(tx, receiptObservedTime);
+    }
+    if (same(accountRef.value, deployment.merchantAddress)) await fetchHistory();
+  }
+
   async function checkPending() {
     if (activeCheckPromise) return activeCheckPromise;
-    const tx = pendingTx.value;
     const deployment = deploymentRef.value;
-
+    const tx = pendingTx.value;
     if (!tx || !deployment || !isLocalChainRef.value) return;
 
-    activeCheckPromise = (async () => {
-      try {
-      const receipt = await deployment.rpc.getTransactionReceipt(tx.hash);
-      if (!receipt || pendingTx.value?.hash !== tx.hash) return;
-
-      const receiptObservedTime = performance.now();
-      const complete = isCompleteSubmission(tx);
-      let isValid = false;
-      let establishedFromChain = false;
-
-      if (complete) {
-        isValid = matchingReceipt(deployment, tx, receipt);
-        if (isValid && tx.kind === "pay") {
-          const onChainOrder = await deployment.processor.getRequest(tx.id);
-          isValid =
-            Number(onChainOrder.status) === ORDER_STATUS.PAID &&
-            same(onChainOrder.payer, tx.owner) &&
-            onChainOrder.amount === BigInt(tx.amount);
-        } else if (isValid && tx.kind === "refund") {
-          const onChainOrder = await deployment.processor.getRequest(tx.id);
-          isValid =
-            Number(onChainOrder.status) === ORDER_STATUS.REFUNDED &&
-            same(onChainOrder.payer, tx.payer) &&
-            onChainOrder.amount === BigInt(tx.amount);
-        }
-      } else if (receipt.status === 1) {
-        establishedFromChain = await tryEstablishFromChain(deployment, tx, receipt);
-      }
-
-      if (pendingTx.value?.hash !== tx.hash) return;
-
-      const displayLabel = tx.label || tx.id || "Transaction";
-      let outcomeText;
-      let outcomeType;
-
-      if (receipt.status === 0) {
-        outcomeText = `${displayLabel}: Transaction reverted on chain.`;
-        outcomeType = "error";
-      } else if (!complete) {
-        if (establishedFromChain) {
-          outcomeText = `${displayLabel}: ${successCopy(tx, deployment)} (Established from chain.)`;
-          outcomeType = "success";
-        } else {
-          outcomeText = `${displayLabel}: Outcome unverified because saved browser data was incomplete. Check the order status on chain.`;
-          outcomeType = "neutral";
-        }
-      } else if (!isValid) {
-        outcomeText = `${displayLabel}: Transaction included, but it does not match this order or action.`;
-        outcomeType = "error";
-      } else {
-        outcomeText = `${displayLabel}: ${successCopy(tx, deployment)}`;
-        outcomeType = "success";
-      }
-
-      setFeedback(outcomeText, outcomeType, {
-        account: tx.owner,
-        label: tx.label || "",
-      });
-
-      pendingTx.value = null;
-      if (storage && tx.owner) {
-        storage.set(`pending/${tx.owner.toLowerCase()}`, null);
-      }
-
-      const wasLive = tx.hash === trackedLiveHash;
-      trackedLiveHash = "";
-
-      if (isValid) {
-        const record = {
-          action: tx.kind,
-          label: tx.label,
-          hash: tx.hash,
-          gas: receipt.gasUsed.toString(),
-          ms: null,
-        };
-
-        measurements.value = [record, ...measurements.value].slice(0, 30);
-        if (storage) {
-          storage.set("measurements", measurements.value);
-        }
-      }
-
-      if (hooks.refreshOrder) {
-        await hooks.refreshOrder();
-      }
-
-      // Measure NFR3 only for a live payment in a visible tab where the matching order renders Paid.
-      if (
-        isValid &&
-        tx.kind === "pay" &&
-        wasLive &&
-        document.visibilityState === "visible" &&
-        same(accountRef.value, tx.owner) &&
-        hooks.isOrderSelected?.(tx.id)
-      ) {
-        await nextTick();
-        if (document.visibilityState === "visible") {
-          await new Promise((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(resolve))
-          );
-          if (
-            document.visibilityState === "visible" &&
-            same(accountRef.value, tx.owner) &&
-            hooks.isOrderVisibleAsPaid?.(tx.id)
-          ) {
-            const item = measurements.value.find((m) => m.hash === tx.hash);
-            if (item) {
-              item.ms = Math.round(performance.now() - receiptObservedTime);
-              if (storage) {
-                storage.set("measurements", measurements.value);
-              }
-            }
-          }
-        }
-      }
-
-      if (same(accountRef.value, deployment.merchantAddress)) {
-        await fetchHistory();
-      }
-    } catch {
-      // Transaction still unmined or node temporarily unreachable; keep polling
-    } finally {
-      activeCheckPromise = null;
-    }
-    })();
+    activeCheckPromise = settlePending(deployment, tx)
+      .catch(() => {
+        // A temporarily unavailable node leaves an unverified submission pending.
+      })
+      .finally(() => { activeCheckPromise = null; });
     return activeCheckPromise;
   }
 
@@ -549,26 +395,21 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
       ]);
 
       const refundByOrder = new Map(
-        refundLogs.map((evt) => [
-          evt.args.id.toLowerCase(),
-          {
-            refundHash: evt.transactionHash,
-          },
-        ])
+        refundLogs.map(event => [event.args.id.toLowerCase(), event.transactionHash])
       );
 
       paymentHistory.value = paymentLogs
         .slice(-10)
         .reverse()
         .map((evt) => {
-          const refund = refundByOrder.get(evt.args.id.toLowerCase());
+          const refundHash = refundByOrder.get(evt.args.id.toLowerCase()) || "";
           return {
             id: evt.args.id,
             payer: evt.args.payer,
             amount: evt.args.amount,
             paymentHash: evt.transactionHash,
-            refundHash: refund?.refundHash || "",
-            refunded: Boolean(refund),
+            refundHash,
+            refunded: Boolean(refundHash),
           };
         });
       historyError.value = "";
@@ -588,17 +429,15 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
   }
 
   return {
-    isSigning,
     pendingTx,
     feedbackMessage,
     feedbackType,
     feedbackAccount,
-    feedbackLabel,
     paymentHistory,
     historyError,
     measurements,
     canTransact,
-    initStorage,
+    initStorage: syncAccountState,
     createOrderRequest,
     approveSpending,
     payOrder,

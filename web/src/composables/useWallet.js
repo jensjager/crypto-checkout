@@ -1,20 +1,15 @@
 import { ref, computed, onMounted, onUnmounted } from "vue";
-import { CHAIN_ID, RPC_URL } from "../chain.js";
+import { CHAIN_ID, RPC_URL, isWalletRejection } from "../chain.js";
 
-/**
- * Manages browser wallet (MetaMask) connection, active account, and network state.
- */
 export function useWallet() {
   const account = ref("");
   const chainId = ref(null);
-  const isConnecting = ref(false);
   const walletError = ref("");
 
-  const isConnected = computed(() => Boolean(account.value));
   const isLocalChain = computed(() => chainId.value === CHAIN_ID);
 
   function parseError(error) {
-    if ([4001, "ACTION_REJECTED"].includes(error.code) || error.info?.error?.code === 4001) {
+    if (isWalletRejection(error)) {
       return "User rejected the wallet request.";
     }
     return error.reason || error.shortMessage || error.message || "Wallet error";
@@ -46,15 +41,12 @@ export function useWallet() {
       return;
     }
 
-    isConnecting.value = true;
     try {
       await window.ethereum.request({ method: "eth_requestAccounts" });
       walletError.value = "";
       await syncState();
     } catch (err) {
       walletError.value = parseError(err);
-    } finally {
-      isConnecting.value = false;
     }
   }
 
@@ -64,7 +56,7 @@ export function useWallet() {
     try {
       await window.ethereum.request({
         method: "wallet_switchEthereumChain",
-        params: [{ chainId: "0x7a69" }], // 31337 in hex
+        params: [{ chainId: "0x" + CHAIN_ID.toString(16) }],
       });
       walletError.value = "";
       await syncState();
@@ -108,8 +100,6 @@ export function useWallet() {
   return {
     account,
     chainId,
-    isConnecting,
-    isConnected,
     isLocalChain,
     walletError,
     connect,
