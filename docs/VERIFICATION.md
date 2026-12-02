@@ -60,3 +60,11 @@ Re-verified on Windows after auditing `README.md`, `docs/HOW_IT_WORKS.md`, `docs
 - Sample gas written to `evidence/contract-gas.json` (`1.5 DEMO`): `createRequest` **68,388**, `approve` **46,366**, `pay` **65,455**, `refundApprove` **46,366**, `refund` **43,654**.
 - `npm run build`: Vite built `web/dist/` cleanly in `1.99 s` (`172` modules transformed).
 - Live MetaMask extension clicks and browser screenshots remain to be performed manually by the student.
+
+## Merchant payment links (2 December 2026)
+
+The payment-link revision passed `npm test` on Linux with Node 24.22.3 (16 passed, zero failed or skipped). The original 14 tests still pass. Two additional tests cover link encoding, deployment identity and malformed or ambiguous links. The Vite production build succeeded.
+
+A separate check used headless Chromium 149, the production build, a local Hardhat node and an injected test wallet. The merchant copied a link containing a case-sensitive reference with Unicode and URL punctuation. A second browser context opened it without a wallet and saw the on-chain merchant and price. Adding an amount or recipient to the URL did not change either displayed value. A customer with another order saved in the browser opened the link, approved and paid. After the merchant refunded it, reloading the original link showed Refunded and both hashes matched the payment and refund events.
+
+The browser check also exercised clipboard fallback, an unknown reference, an incomplete link, manual lookup after a bad link, and retrying a failed deployment load. After redeploying and creating the same reference for a different price, the old link displayed a deployment error. This check used automated signing on Hardhat. The earlier timing series belongs to its original revision.

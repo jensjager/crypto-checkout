@@ -38,7 +38,7 @@ try {
   if(!ready) throw Error("The local test node did not become ready.");
   const evidence = resolve(root,"evidence");
   await mkdir(evidence,{recursive:true});
-  runner=spawn(process.execPath,["--test","--test-concurrency=1","test/payment.test.mjs","test/frontend.test.mjs"],{
+  runner=spawn(process.execPath,["--test","--test-concurrency=1","test/payment.test.mjs","test/frontend.test.mjs","test/payment-link.test.mjs"],{
     cwd:root,stdio:"inherit",
     env:{...process.env,CHECKOUT_RPC_URL:rpc,CHECKOUT_GAS_REPORT:resolve(evidence,"contract-gas.json")}
   });

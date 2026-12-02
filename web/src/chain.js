@@ -31,11 +31,37 @@ const processEvents = new Interface(processABI);
 const tokenEvents = new Interface(tokenABI);
 export const same = (a, b) => typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
 
-// Order labels stay in the browser. The contracts only receive the hash.
+// The browser hashes the reference before sending it to the processor.
 export function orderId(label) {
   const text = label.trim();
   if (!text) throw new Error("Enter an order reference.");
   return id(text);
+}
+
+// The deployment key includes the processor address and the deployment identity.
+// A node restart can reuse the same address, so the address alone is insufficient.
+export function paymentLink(pageUrl, label, deploymentKey) {
+  const url = new URL(pageUrl);
+  url.search = "";
+  url.hash = "";
+  url.searchParams.set("order", label.trim());
+  url.searchParams.set("deployment", id(deploymentKey));
+  return url.href;
+}
+
+export function linkedOrder(pageUrl, deploymentKey) {
+  const params = new URL(pageUrl).searchParams;
+  if (!params.has("order") && !params.has("deployment")) return null;
+
+  const labels = params.getAll("order");
+  const deployments = params.getAll("deployment");
+  if (labels.length !== 1 || !labels[0].trim() || deployments.length !== 1 || !deployments[0]) {
+    throw new Error("This payment link is incomplete or ambiguous. Ask the merchant for a fresh link.");
+  }
+  if (deployments[0] !== id(deploymentKey)) {
+    throw new Error("This payment link belongs to a different deployment. Ask the merchant for a fresh link.");
+  }
+  return labels[0].trim();
 }
 
 export function readAmount(input, decimals) {
