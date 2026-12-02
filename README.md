@@ -2,7 +2,7 @@
 
 A local blockchain checkout for one merchant and one test token (`DEMO`). The merchant creates an order. A customer approves spending if needed and pays it directly to the merchant. If the item is unavailable, the merchant can approve refund spending if needed and issue a full refund back to the original payer.
 
-**Start here in Antigravity:** open this folder, not a ZIP or parent directory. Run the automated tests first. No wallet or running node is needed for `npm test`.
+Open the folder containing `package.json` and run the automated tests first. The tests start their own local node.
 
 ## 1. Run the automated checks
 
@@ -15,7 +15,7 @@ npm run compile
 npm test
 ```
 
-`npm test` compiles the contracts and starts a short-lived local Hardhat node. Look for 14 passing tests (12 contract integration tests in `test/payment.test.mjs` and 2 frontend composable checks in `test/frontend.test.mjs`).
+`npm test` compiles the contracts and starts a short-lived local Hardhat node. Look for 16 passing tests: 12 contract integration tests, two frontend composable tests and two payment link tests.
 
 ## 2. Run the fresh MetaMask demo
 
@@ -41,12 +41,14 @@ npm run dev
 
 Open **http://127.0.0.1:5173** in your browser. In MetaMask, select or add the local network (RPC `http://127.0.0.1:8545`, chain ID `31337`, symbol `ETH`) and connect both test accounts.
 
-1. **Create (Merchant):** Select the merchant account. Enter order reference `COURSE-001` and amount `1.5`, click **Create request**, and confirm in MetaMask. The order appears as **Open**.
-2. **Approve (Customer):** Switch MetaMask to the customer account. Look up `COURSE-001`. If customer allowance is below `1.5 DEMO`, click **Approve spending** and confirm; the order stays **Open** and the customer still has **20 DEMO**. (If existing allowance already covers `1.5 DEMO`, the app skips this step.)
+1. **Create (Merchant):** Select the merchant account. Enter order reference `COURSE-001` and amount `1.5`, click **Create request**, and confirm in MetaMask. Once the order appears as **Open**, click **Copy payment link**. If the browser blocks clipboard access, copy the URL from the field that appears.
+2. **Approve (Customer):** Open the copied link in a second browser profile on the same machine, or switch to the customer account and open it in a new tab. The order opens without a wallet signature. You can also look it up by reference. If customer allowance is below `1.5 DEMO`, click **Approve spending** and confirm; the order stays **Open** and the customer still has **20 DEMO**. (If existing allowance already covers `1.5 DEMO`, the app skips this step.)
 3. **Pay (Customer):** Click **Pay 1.5 DEMO** and confirm. The order changes to **Paid**, showing the customer as payer and the **Payment transaction** hash. Balances become **18.5 DEMO** (customer) and **1.5 DEMO** (merchant).
 4. **Approve refund spending (Merchant):** Switch MetaMask back to the merchant account. `COURSE-001` shows **Paid**, `1.5 DEMO`, and the original payer. If merchant allowance is below `1.5 DEMO`, click **Approve refund spending** and confirm; the order stays **Paid** and balances remain **18.5 DEMO** and **1.5 DEMO**. (If existing merchant allowance already covers `1.5 DEMO`, **Refund 1.5 DEMO** is enabled directly.)
 5. **Refund (Merchant):** Click **Refund 1.5 DEMO** and confirm. The order changes to **Refunded** and displays both **Payment transaction** and **Refund transaction** hashes. Balances return to **20 DEMO** (customer) and **0 DEMO** (merchant).
 6. **Reload:** Refresh the browser and look up `COURSE-001`. Both roles reconstruct **Refunded**, the original payer, and both transaction hashes from `getRequest(id)` and the `PaymentRecorded` / `RefundRecorded` event logs. Merchant **Recent payments** keeps the payment record marked **Refunded** with the refund hash.
+
+The link carries the case-sensitive order reference and a fingerprint of the deployment. The checkout reads the price, recipient and status from the configured contracts. A link from an earlier deployment shows an error, even if the same reference exists again. You can reopen the original link after payment or refund to see the current record. A localhost link works for browser profiles that can reach the same local app and node.
 
 Order references are case-sensitive. `orderId(label)` in `web/src/chain.js` hashes the trimmed label with `keccak256` before sending the `bytes32` ID to `PaymentProcessor`.
 

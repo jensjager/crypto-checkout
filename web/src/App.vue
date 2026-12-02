@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
-import { ORDER_STATUS } from "./chain.js";
+import { linkedOrder, ORDER_STATUS } from "./chain.js";
 import { useWallet } from "./composables/useWallet.js";
 import { useDeployment } from "./composables/useDeployment.js";
 import { useOrder } from "./composables/useOrder.js";
@@ -20,6 +20,7 @@ const deploymentService = useDeployment();
 
 const createError = ref("");
 const actionError = ref("");
+const linkError = ref("");
 
 const isMerchant = computed(() =>
   deploymentService.isMerchant(wallet.account.value)
@@ -73,25 +74,36 @@ watch(
   }
 );
 
-onMounted(async () => {
+async function loadCheckout() {
   await deploymentService.load();
+  const deployment = deploymentService.deployment.value;
+  if (!deployment) return;
 
-  if (deploymentService.deployment.value) {
-    storage = createStorage(deploymentService.deployment.value.key);
-    payments.initStorage();
-
-    const lastOrder = storage.get("last-order");
-    if (lastOrder?.label) {
-      await orderManager.lookup(lastOrder.label);
-    }
-    if (wallet.account.value && wallet.isLocalChain.value && isMerchant.value) {
-      await payments.fetchHistory();
-    }
+  storage = createStorage(deployment.key);
+  payments.initStorage();
+  try {
+    const label = linkedOrder(window.location.href, deployment.key) ?? storage.get("last-order")?.label;
+    if (label) await orderManager.lookup(label);
+  } catch (error) {
+    linkError.value = error.message;
   }
-});
+  if (wallet.account.value && wallet.isLocalChain.value && isMerchant.value) {
+    await payments.fetchHistory();
+  }
+}
+
+onMounted(loadCheckout);
 
 async function handleOrderLookup(label) {
   actionError.value = "";
+  linkError.value = "";
+  // A deliberate manual selection replaces any link that opened this page.
+  const url = new URL(window.location.href);
+  if (url.searchParams.has("order") || url.searchParams.has("deployment")) {
+    url.searchParams.delete("order");
+    url.searchParams.delete("deployment");
+    window.history.replaceState(window.history.state, "", url);
+  }
   if (storage) {
     storage.set("last-order", { label });
   }
@@ -102,10 +114,7 @@ async function handleCreateOrder({ label, amount }) {
   createError.value = "";
   try {
     await payments.createOrderRequest(label, amount);
-    if (storage) {
-      storage.set("last-order", { label });
-    }
-    await orderManager.lookup(label);
+    await handleOrderLookup(label);
   } catch (err) {
     createError.value = err.message || "Could not create order.";
   }
@@ -191,7 +200,7 @@ async function handleRefund() {
         </p>
         <button
           :disabled="deploymentService.isLoading.value"
-          @click="deploymentService.load"
+          @click="loadCheckout"
         >
           Retry connection
         </button>
@@ -223,7 +232,7 @@ async function handleRefund() {
           :deployment="deploymentService.deployment.value"
           :selected="orderManager.selected.value"
           :order="orderManager.order.value"
-          :lookup-error="orderManager.lookupError.value"
+          :lookup-error="linkError || orderManager.lookupError.value"
           :action-error="actionError"
           :account="wallet.account.value"
           :is-local="wallet.isLocalChain.value"

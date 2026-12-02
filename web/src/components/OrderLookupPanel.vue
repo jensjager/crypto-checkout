@@ -55,6 +55,13 @@
           </template>
         </dl>
 
+        <PaymentLink
+          v-if="isMerchant && isLocal && isSelectionCurrent"
+          :key="order.id"
+          :label="selected.label"
+          :deployment-key="deployment.key"
+        />
+
         <p v-if="actionError" class="error" role="status">{{ actionError }}</p>
 
         <div v-if="order.status === 1 && !isMerchant">
@@ -141,6 +148,7 @@
 
 <script setup>
 import { ref, computed, watch } from "vue";
+import PaymentLink from "./PaymentLink.vue";
 
 const props = defineProps({
   deployment: { type: Object, default: null },
