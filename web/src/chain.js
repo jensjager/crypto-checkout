@@ -1,7 +1,9 @@
 import { Contract, Interface, JsonRpcProvider, MaxUint256, formatUnits, getAddress, id, parseUnits } from "ethers";
 
-export const CHAIN_ID = 31337;
-export const RPC_URL = "http://127.0.0.1:8545";
+const shared = import.meta.env?.MODE === "sepolia";
+export const CHAIN_ID = shared ? 11155111 : 31337;
+export const NETWORK = shared ? "Sepolia" : "Local Hardhat";
+export const RPC_URL = shared ? import.meta.env.VITE_SEPOLIA_RPC_URL : "http://127.0.0.1:8545";
 export const ORDER_STATUS = {
   NONE: 0,
   OPEN: 1,
@@ -80,12 +82,12 @@ export function readAmount(input, decimals) {
 export const readable = (value, decimals) => formatUnits(value, decimals).replace(/\.0$/, "");
 
 export async function openDeployment() {
-  const response = await fetch("/deployment.json", { cache: "no-store" });
+  const response = await fetch(new URL("deployment.json", document.baseURI), { cache: "no-store" });
   if (!response.ok || !response.headers.get("content-type")?.includes("json"))
     throw new Error("No local deployment found. Start the local node and run the deployment script, then retry.");
   const cfg = await response.json();
   if (Number(cfg.chainId) !== CHAIN_ID || !Number.isSafeInteger(cfg.deploymentBlock) || cfg.deploymentBlock < 0)
-    throw new Error("The deployment file does not describe the expected local chain.");
+    throw new Error("The deployment file does not describe the configured test network.");
   const processorAddress = getAddress(cfg.processorAddress);
   const tokenAddress = getAddress(cfg.tokenAddress);
   const merchantAddress = getAddress(cfg.merchantAddress);
@@ -98,6 +100,13 @@ export async function openDeployment() {
     ]);
     if (Number(network.chainId) !== CHAIN_ID || !block?.hash || !same(merchant, merchantAddress) || !same(acceptedToken, tokenAddress))
       throw new Error("The deployment file does not match the local contracts. Redeploy and refresh.");
+    if (shared) {
+      if (!same(cfg.deploymentBlockHash, block.hash)) throw Error("Unexpected deployment block.");
+      const receipt = await rpc.getTransactionReceipt(cfg.deploymentTx);
+      if (receipt?.status !== 1 || !same(receipt.contractAddress, processorAddress) || !same(receipt.blockHash, block.hash)) {
+        throw Error("Unexpected processor deployment receipt.");
+      }
+    }
     if (cfg.instanceId && (await rpc.send("hardhat_metadata", [])).instanceId !== cfg.instanceId)
       throw new Error("The local node has restarted. Redeploy before using the checkout.");
     return {

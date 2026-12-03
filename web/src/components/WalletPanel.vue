@@ -21,7 +21,7 @@
     </div>
 
     <p v-if="account && !isLocal" class="full error">
-      Wrong network ({{ chainId }}). Select the local chain 31337 to send a transaction.
+      Wrong network ({{ chainId }}). Select {{ NETWORK }} to send a transaction.
     </p>
     <p v-if="walletError" class="full" role="status">
       {{ walletError }}
@@ -30,6 +30,7 @@
 </template>
 
 <script setup>
+import { NETWORK } from "../chain.js";
 defineProps({
   account: { type: String, default: "" },
   chainId: { type: Number, default: null },

@@ -64,7 +64,7 @@ export function useWallet() {
       walletError.value =
         err.code === 4001
           ? "Network switch declined."
-          : `Add local network in MetaMask (RPC ${RPC_URL}, chain ID ${CHAIN_ID}, symbol ETH), then switch.`;
+          : `Add the checkout network in MetaMask (RPC ${RPC_URL}, chain ID ${CHAIN_ID}, symbol ETH), then switch.`;
     }
   }
 
