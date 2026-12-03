@@ -11,7 +11,7 @@ npm ci
 npm test
 ```
 
-The first run downloads dependencies and the Solidity compiler. The tests compile the contracts and start their own Hardhat node. The 16 cases cover the contracts, frontend state and payment links. The run writes a gas sample to `evidence/contract-gas.json`.
+The first run downloads dependencies and the Solidity compiler. The tests compile the contracts and start their own Hardhat node. The 24 cases cover contracts, frontend state, payment links, event history and Sepolia build configuration. The run writes a gas sample to `evidence/contract-gas.json`.
 
 ## Try a purchase and refund
 
@@ -37,7 +37,7 @@ If the page says **Checkout unavailable**, check that the node is running, deplo
 
 ## Share store credit on Sepolia
 
-Use separate Sepolia test accounts for deployment, the merchant and a customer. Fund signing accounts with test ETH. In the project root create the ignored file `.env.sepolia` with `SEPOLIA_RPC_URL` and `SEPOLIA_DEPLOYER_KEY` for the dedicated test deployer. In `web/.env.sepolia` set `VITE_SEPOLIA_RPC_URL` to a browser-accessible HTTPS Sepolia endpoint supporting event queries from the deployment block. This URL is publicly visible. Keep the private key exclusively in the root file.
+Use separate Sepolia test accounts for deployment, the merchant and a customer. Fund signing accounts with test ETH. In the project root create the ignored file `.env.sepolia` with `SEPOLIA_RPC_URL` and `SEPOLIA_DEPLOYER_KEY` for the dedicated test deployer. In `web/.env.sepolia` set `VITE_SEPOLIA_RPC_URL` to a browser-accessible HTTPS Sepolia endpoint supporting event queries in pages of 1,000 blocks. This URL is publicly visible. Keep the private key exclusively in the root file.
 
 Run `npm run compile`, then `npm run deploy:sepolia -- MERCHANT_PUBLIC_ADDRESS`, then `npm run build:sepolia`. Publish the contents of `web/dist/` together on an HTTPS static host. Save the deployment manifest before switching back to Hardhat.
 

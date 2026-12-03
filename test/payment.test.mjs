@@ -4,6 +4,7 @@ import { readArtifact } from '../scripts/read-artifact.mjs'
 import { writeFile } from 'node:fs/promises'
 import { ContractFactory, JsonRpcProvider, ZeroAddress, id, parseUnits, toQuantity } from 'ethers'
 import { matchingReceipt } from '../web/src/chain.js'
+import { verifySubmission } from "../web/src/services/verifySubmission.js"
 
 // npm test starts its own fresh local node. Never run these against a public RPC.
 const rpc = new URL(process.env.CHECKOUT_RPC_URL || 'http://127.0.0.1:8545')
@@ -369,4 +370,26 @@ test('Existing allowance: merchant with sufficient allowance can refund without 
   assert.deepEqual(await record(processor, b), [amount, customer.address, REFUNDED])
   assert.equal(await token.balanceOf(customer.address), units('20'))
   assert.equal(await token.balanceOf(merchant.address), 0n)
+})
+
+test('A saved customer payment still verifies after a full store-credit refund', async () => {
+  const token = await deploy(tokenArtifact, merchant.address, units('20'))
+  const processor = await deploy(paymentArtifact, token.target, merchant.address)
+  const order = id('delayed-receipt'), amount = units('1.5')
+  await mine(token.transfer(customer.address, units('5')))
+  await mine(processor.createRequest(order, amount))
+  await mine(token.connect(customer).approve(processor.target, amount))
+  const receipt = await mine(processor.connect(customer).pay(order))
+  const deployment = { processor, processorAddress: processor.target, merchantAddress: merchant.address }
+  const action = { kind: 'pay', owner: customer.address, hash: receipt.hash, id: order, amount: String(amount) }
+  assert.equal(await verifySubmission(deployment, action, receipt), 'verified')
+  assert.equal(await token.balanceOf(customer.address), units('3.5'))
+  await mine(token.approve(processor.target, amount))
+  await mine(processor.refund(order))
+  assert.equal(await verifySubmission(deployment, action, receipt), 'verified')
+  assert.equal(await verifySubmission(deployment, { ...action, id: id('another-order') }, receipt), 'mismatch')
+  assert.equal(await verifySubmission(deployment, { ...action, amount: '1' }, receipt), 'mismatch')
+  assert.equal(await verifySubmission(deployment, { ...action, owner: otherCustomer.address }, receipt), 'mismatch')
+  assert.equal(await token.balanceOf(customer.address), units('5'))
+  assert.equal(await token.balanceOf(merchant.address), units('15'))
 })

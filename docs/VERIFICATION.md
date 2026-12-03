@@ -1,5 +1,12 @@
 # Checks run on the supplied implementation
 
+## Receipt, history and build regressions (3 December 2026)
+
+The updated suite contains 24 cases. Eight additions cover payment verification after a refund, event pagination, partial history failures and retry, overlapping lookups, the latest ten merchant payments, and Sepolia build inputs. The delayed-receipt case also checks that the wrong order, amount and payer are rejected.
+
+The local production build and a configured Sepolia build passed with Node 24.22.3. An independent simulator run used chain ID 11155111 and the Sepolia deployment command. After the merchant issued 5 DEMO, the customer paid 1.5 and returned to 5 after refund. The original payment receipt still verified. A public Sepolia transaction and a two-device wallet demonstration remain to be recorded.
+
+
 On 20 November 2026 the implementation was checked on Linux with Node 24.22.3, npm 11.9.0, Hardhat 3.22.0, Solidity 0.8.28 and OpenZeppelin Contracts 5.4.0. The dependency lockfile is included. These observations describe the supplied copy. The student's own runs belong in the continuous report.
 
 ## Contracts

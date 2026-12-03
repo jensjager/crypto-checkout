@@ -1,6 +1,8 @@
 import { ref, computed } from "vue";
 import { ORDER_STATUS, orderId } from "../chain.js";
 
+import { recentEvents } from "../services/eventHistory.js";
+
 export function useOrder(deploymentRef, accountRef, isLocalChainRef) {
   const selected = ref(null);
   const order = ref(null);
@@ -51,44 +53,15 @@ export function useOrder(deploymentRef, accountRef, isLocalChainRef) {
       balance.value = tokenBalance;
       allowance.value = tokenAllowance;
 
-      if (orderData) {
-        const status = Number(orderData.status);
-        let paymentHash = "";
-        let refundHash = "";
-
-        if (status === ORDER_STATUS.PAID || status === ORDER_STATUS.REFUNDED) {
-          const [paymentEvents, refundEvents] = await Promise.all([
-            d.processor.queryFilter(
-              d.processor.filters.PaymentRecorded(sel.id),
-              d.deploymentBlock
-            ),
-            status === ORDER_STATUS.REFUNDED
-              ? d.processor.queryFilter(
-                  d.processor.filters.RefundRecorded(sel.id),
-                  d.deploymentBlock
-                )
-              : Promise.resolve([]),
-          ]);
-
-          if (seq !== querySequence) return;
-
-          paymentHash = paymentEvents.at(-1)?.transactionHash || "";
-          refundHash = refundEvents.at(-1)?.transactionHash || "";
-        }
-
-        order.value = {
-          id: sel.id,
-          amount: orderData.amount,
-          payer: orderData.payer,
-          status,
-          paymentHash,
-          refundHash,
-        };
-      } else {
-        order.value = null;
-      }
-
       lookupError.value = "";
+      order.value = orderData ? {
+        id: sel.id,
+        amount: orderData.amount,
+        payer: orderData.payer,
+        status: Number(orderData.status),
+        paymentHash: "",
+        refundHash: "",
+      } : null;
     } catch (err) {
       if (seq === querySequence) {
         order.value = null;
@@ -96,6 +69,32 @@ export function useOrder(deploymentRef, accountRef, isLocalChainRef) {
         allowance.value = null;
         lookupError.value = `Failed to query order: ${err.message || err}`;
       }
+      return;
+    }
+
+    const status = order.value?.status;
+    if (status !== ORDER_STATUS.PAID && status !== ORDER_STATUS.REFUNDED) return;
+
+    // Publish the contract state first. History can be slow or unavailable.
+    try {
+      const head = await d.rpc.getBlockNumber();
+      if (seq !== querySequence) return;
+      const filters = d.processor.filters;
+      const lookups = [
+        ["paymentHash", filters.PaymentRecorded(sel.id)],
+      ];
+      if (status === ORDER_STATUS.REFUNDED) lookups.push(["refundHash", filters.RefundRecorded(sel.id)]);
+      const results = await Promise.allSettled(lookups.map(([, filter]) =>
+        recentEvents(d.processor, filter, d.deploymentBlock, head, 1)
+      ));
+      if (seq !== querySequence) return;
+      results.forEach((result, index) => {
+        const hash = result.status === "fulfilled" && result.value[0]?.transactionHash;
+        if (hash) order.value[lookups[index][0]] = hash;
+        else lookupError.value = "Some transaction hashes are unavailable. Look up this order again to retry.";
+      });
+    } catch {
+      if (seq === querySequence) lookupError.value = "Transaction history is unavailable. Look up this order again to retry.";
     }
   }
 

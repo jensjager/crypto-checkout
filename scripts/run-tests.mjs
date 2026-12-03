@@ -71,7 +71,7 @@ try {
   await waitForNode();
   const evidence = resolve(root, "evidence");
   await mkdir(evidence, { recursive: true });
-  const tests = ["test/payment.test.mjs", "test/frontend.test.mjs", "test/payment-link.test.mjs"];
+  const tests = ["test/payment.test.mjs", "test/frontend.test.mjs", "test/payment-link.test.mjs", "test/history.test.mjs", "test/build.test.mjs"];
   testProcess = spawn(process.execPath, ["--test", "--test-concurrency=1", ...tests], {
     cwd: root,
     stdio: "inherit",

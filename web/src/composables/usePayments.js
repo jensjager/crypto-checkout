@@ -1,6 +1,7 @@
 import { ref, computed, nextTick, watch, onMounted, onUnmounted, getCurrentInstance } from "vue";
 import { BrowserProvider } from "ethers";
 import { CHAIN_ID, ORDER_STATUS, isCompleteSubmission, isWalletRejection, orderId, readAmount, same } from "../chain.js";
+import { recentEvents } from "../services/eventHistory.js";
 import { verifySubmission } from "../services/verifySubmission.js";
 import { createStorage } from "../services/storage.js";
 
@@ -383,24 +384,19 @@ export function usePayments(deploymentRef, accountRef, isLocalChainRef, hooks = 
     if (!deployment || !isLocalChainRef.value) return;
 
     try {
-      const [paymentLogs, refundLogs] = await Promise.all([
-        deployment.processor.queryFilter(
-          deployment.processor.filters.PaymentRecorded(),
-          deployment.deploymentBlock
-        ),
-        deployment.processor.queryFilter(
-          deployment.processor.filters.RefundRecorded(),
-          deployment.deploymentBlock
-        ),
-      ]);
+      const { processor, rpc, deploymentBlock } = deployment;
+      const head = await rpc.getBlockNumber();
+      const paymentLogs = await recentEvents(processor, processor.filters.PaymentRecorded(), deploymentBlock, head, 10);
+      const ids = paymentLogs.map(event => event.args.id);
+      const refundLogs = ids.length
+        ? await recentEvents(processor, processor.filters.RefundRecorded(ids), paymentLogs.at(-1).blockNumber, head, ids.length)
+        : [];
 
       const refundByOrder = new Map(
         refundLogs.map(event => [event.args.id.toLowerCase(), event.transactionHash])
       );
 
       paymentHistory.value = paymentLogs
-        .slice(-10)
-        .reverse()
         .map((evt) => {
           const refundHash = refundByOrder.get(evt.args.id.toLowerCase()) || "";
           return {

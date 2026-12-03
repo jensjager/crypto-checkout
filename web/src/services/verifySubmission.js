@@ -67,10 +67,12 @@ export async function verifySubmission(deployment, tx, receipt) {
 
   const order = await deployment.processor.getRequest(tx.id);
   const isRefund = tx.kind === "refund";
-  const expectedStatus = isRefund ? ORDER_STATUS.REFUNDED : ORDER_STATUS.PAID;
+  const status = Number(order.status);
+  // A later refund preserves the original payment and its payer.
+  const validStatus = status === ORDER_STATUS.REFUNDED || (!isRefund && status === ORDER_STATUS.PAID);
   const expectedPayer = isRefund ? tx.payer : tx.owner;
   if (
-    Number(order.status) !== expectedStatus ||
+    !validStatus ||
     !same(order.payer, expectedPayer) ||
     order.amount !== BigInt(tx.amount)
   ) {
