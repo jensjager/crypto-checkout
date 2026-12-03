@@ -143,7 +143,7 @@ async function runOrderAction(action, fallbackMessage) {
     <main>
       <h1>Order checkout</h1>
       <p class="intro">
-        Create, pay, or refund fixed-price DEMO orders on the local chain.
+        Create, pay, or refund fixed-price DEMO orders using DEMO store credit.
       </p>
 
       <section v-if="!deploymentService.isReady.value" class="panel">
@@ -230,7 +230,7 @@ async function runOrderAction(action, fallbackMessage) {
     </main>
 
     <footer>
-      University of Tartu · Local course prototype · No real funds
+      University of Tartu · Course prototype · No real funds
     </footer>
   </div>
 </template>

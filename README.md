@@ -35,11 +35,12 @@ References are case-sensitive. A link identifies the order and its deployment. T
 
 If the page says **Checkout unavailable**, check that the node is running, deploy against that node and retry. For a disabled refund, check the selected merchant, the Paid status, the merchant's DEMO balance and the refund allowance. Run `npm run build` after deployment to generate the production client in `web/dist/`.
 
-## Code and course evidence
+## Share store credit on Sepolia
 
-- [How the checkout works](docs/HOW_IT_WORKS.md) explains order states, allowances, receipt verification and the receipt-to-display timing measurement.
-- [PaymentProcessor.sol](contracts/PaymentProcessor.sol) enforces the purchase and refund rules. [DemoToken.sol](contracts/DemoToken.sol) defines the token.
-- [App.vue](web/src/App.vue) connects the wallet, order lookup and transaction actions. [usePayments.js](web/src/composables/usePayments.js) submits transactions and tracks pending receipts.
-- [Verification notes](docs/VERIFICATION.md) record the tested revisions and environments. [Manual checks](docs/CHECKS.md) contains the MetaMask worksheet.
+Use separate Sepolia test accounts for deployment, the merchant and a customer. Fund signing accounts with test ETH. In the project root create the ignored file `.env.sepolia` with `SEPOLIA_RPC_URL` and `SEPOLIA_DEPLOYER_KEY` for the dedicated test deployer. In `web/.env.sepolia` set `VITE_SEPOLIA_RPC_URL` to a browser-accessible HTTPS Sepolia endpoint supporting event queries from the deployment block. This URL is publicly visible. Keep the private key exclusively in the root file.
 
-The prototype supports one merchant and full refunds. Product delivery, disputes, partial refunds and public deployment are outside its scope.
+Run `npm run compile`, then `npm run deploy:sepolia -- MERCHANT_PUBLIC_ADDRESS`, then `npm run build:sepolia`. Publish the contents of `web/dist/` together on an HTTPS static host. Save the deployment manifest before switching back to Hardhat.
+
+The merchant receives 20 DEMO. Import the printed token address in the merchant wallet and send 5 DEMO to the customer's address. Create a 1.5 DEMO order and share its hosted link. The customer's balance should go from 5 to 3.5 after payment and back to 5 after refund. Credit distribution is a token transfer. This prototype does not process euro purchases.
+
+See [verification notes](docs/VERIFICATION.md) for historical checks.

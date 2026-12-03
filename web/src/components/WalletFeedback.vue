@@ -8,7 +8,7 @@
     </p>
     <p v-if="pending" class="mono wrap small">{{ pending.hash }}</p>
     <p v-if="pending && !isLocal" class="small error">
-      Switch back to local chain 31337 to finish checking this transaction.
+      Switch back to {{ NETWORK }} to finish checking this transaction.
     </p>
     <p v-if="feedbackMessage" :class="feedbackType">
       <template v-if="feedbackAccount">{{ truncateAddress(feedbackAccount) }} · </template>{{ feedbackMessage }}
@@ -17,6 +17,7 @@
 </template>
 
 <script setup>
+import { NETWORK } from "../chain.js";
 defineProps({
   pending: { type: Object, default: null },
   feedbackMessage: { type: String, default: "" },

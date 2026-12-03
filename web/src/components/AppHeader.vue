@@ -3,6 +3,10 @@
 		<div class="brand">
 			<strong>DEMO</strong> <span class="brand-sub">checkout</span>
 		</div>
-		<span>Local test network</span>
+		<span>{{ NETWORK }}</span>
 	</header>
 </template>
+
+<script setup>
+import { NETWORK } from "../chain.js";
+</script>

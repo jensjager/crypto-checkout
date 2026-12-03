@@ -9,6 +9,8 @@
     "compile": "hardhat build",
     "chain": "hardhat node --hostname 127.0.0.1 --port 8545",
     "deploy": "node scripts/deploy.mjs",
+    "deploy:sepolia": "node --env-file=.env.sepolia scripts/deploy.mjs --sepolia",
+    "build:sepolia": "vite build --config web/vite.config.js --mode sepolia",
     "test": "npm run compile && node scripts/run-tests.mjs",
     "dev": "vite --config web/vite.config.js --host 127.0.0.1 --port 5173 --strictPort",
     "build": "vite build --config web/vite.config.js"
