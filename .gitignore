@@ -1,0 +1,13 @@
+node_modules/
+artifacts/
+cache/
+coverage/
+web/dist/
+web/public/deployment.json
+evidence/*.json
+evidence/*.log
+.env
+.env.*
+*.key
+*.pem
+.DS_Store
